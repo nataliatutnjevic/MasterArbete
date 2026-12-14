@@ -14,15 +14,22 @@ namespace MasterArbete;
 /// </summary>
 public record PressureCalibration(double PascalPerRawUnit, double OffsetPascal)
 {
+    // The Swell manual's default for "range", which a 16-bit file may leave
+    // out, e.g. a native Soundswell file with only view0=-63.1,63.1,Pa.
+    private static readonly (double Min, double Max) DefaultRange16Bit = (-32768, 32768);
+
     /// <summary>
     /// The calibration for a channel, or null if the file isn't calibrated:
-    /// no swel header, no "range", or a "view" that isn't in Pa.
+    /// no swel header, a "view" that isn't in Pa, or no "range" in a file
+    /// that isn't 16-bit PCM (where Swell's default range applies).
     /// </summary>
     public static PressureCalibration? FromHeader(WavInfo info, int channel = 0)
     {
         if (info.Swel is not { } swel) return null;
         if (!string.Equals(swel.GetViewUnit(channel), "Pa", StringComparison.OrdinalIgnoreCase)) return null;
-        if (swel.GetRange(channel) is not { } range || swel.GetView(channel) is not { } view) return null;
+        bool is16Bit = info.AudioFormat == 1 && info.BitsPerSample == 16;
+        if ((swel.GetRange(channel) ?? (is16Bit ? DefaultRange16Bit : null)) is not { } range
+            || swel.GetView(channel) is not { } view) return null;
         if (range.Max <= range.Min) return null;
 
         // Straight line through (range.Min, view.Min) and (range.Max, view.Max).

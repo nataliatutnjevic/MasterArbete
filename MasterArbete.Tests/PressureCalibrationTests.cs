@@ -99,7 +99,6 @@ public class PressureCalibrationTests
     [InlineData(null)]                                      // no swel header at all
     [InlineData("range=-65534,65534\nview=-31.55,31.55\n")] // view without a unit
     [InlineData("range=-65534,65534\nview=-1,1,V\n")]       // view in volts, not pascals
-    [InlineData("view=-31.55,31.55,Pa\n")]                  // no range
     [InlineData("range=-65534,65534\n")]                    // no view
     [InlineData("range=100,100\nview=-1,1,Pa\n")]           // range of zero width
     [InlineData("range=100,-100\nview=-1,1,Pa\n")]          // range upside down
@@ -107,6 +106,24 @@ public class PressureCalibrationTests
     {
         // The app then shows no dB SPL rather than a wrong one.
         Assert.Null(PressureCalibration.FromHeader(Info(swel)));
+    }
+
+    [Fact]
+    public void A_16_bit_file_without_a_range_uses_Swells_default_range()
+    {
+        // The Swell manual's default is range=-32768,32768.
+        var info = Info("view0=-63.1,63.1,Pa\n");
+        Assert.Equal(63.1, ToPascal(32768, info), 1e-4);
+        Assert.Equal(-31.55, ToPascal(-16384, info), 1e-4);
+    }
+
+    [Theory]
+    [InlineData((short)24, (short)1)]
+    [InlineData((short)32, (short)3)]
+    public void A_file_that_is_not_16_bit_needs_its_range_to_be_calibrated(short bits, short format)
+    {
+        // The default range only describes 16-bit samples.
+        Assert.Null(PressureCalibration.FromHeader(Info("view=-31.55,31.55,Pa\n", bits, format)));
     }
 
     // Writes a mono WAV file, RIFF or RIFX, with a swel chunk, and returns its path.

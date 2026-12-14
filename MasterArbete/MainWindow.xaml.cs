@@ -219,8 +219,8 @@ public partial class MainWindow : Window
     {
         var dialog = new OpenFileDialog
         {
-            Filter = "WAV audio files (*.wav)|*.wav|All files (*.*)|*.*",
-            Title = "Select a WAV file"
+            Filter = "Sound files (*.wav;*.smp)|*.wav;*.smp|WAV audio files (*.wav)|*.wav|Soundswell files (*.smp)|*.smp|All files (*.*)|*.*",
+            Title = "Select a sound file"
         };
 
         if (dialog.ShowDialog() != true)
@@ -240,7 +240,13 @@ public partial class MainWindow : Window
             _currentFilePath = path;
             FilePathText.Text = path;
             FormatText.Text = $"Format: {info.FormatName}";
-            ByteOrderText.Text = info.IsBigEndian ? "Byte order: big-endian (RIFX)" : "Byte order: little-endian (RIFF)";
+            ByteOrderText.Text = (info.IsBigEndian, info.IsSoundswellFile) switch
+            {
+                (true, true) => "Byte order: big-endian (Soundswell msb=first)",
+                (false, true) => "Byte order: little-endian (Soundswell msb=last)",
+                (true, false) => "Byte order: big-endian (RIFX)",
+                (false, false) => "Byte order: little-endian (RIFF)"
+            };
             SampleRateText.Text = $"Sample rate: {info.SampleRate} Hz";
             ChannelsText.Text = $"Channels: {info.Channels}";
             BitDepthText.Text = $"Bit depth: {info.BitsPerSample}-bit";
@@ -655,13 +661,14 @@ public partial class MainWindow : Window
     private static bool TryParseSeconds(string text, out double seconds) =>
         double.TryParse(text.Trim().Replace(',', '.'), NumberStyles.Float, CultureInfo.InvariantCulture, out seconds);
 
-    // Windows can't play RIFX (big-endian) files, so those are played from a
-    // temporary little-endian copy. Like the waveform, a problem here shouldn't
-    // stop the file from being shown, so it's reported in the status line.
+    // Windows can't play RIFX (big-endian) or native Soundswell files, so those
+    // are played from a temporary little-endian WAV copy. Like the waveform, a
+    // problem here shouldn't stop the file from being shown, so it's reported
+    // in the status line.
     private bool OpenForPlayback(string path, WavInfo info)
     {
         DeletePlaybackCopy();
-        if (!info.IsBigEndian)
+        if (!info.IsBigEndian && !info.IsSoundswellFile)
         {
             _player.Open(new Uri(path));
             return true;
@@ -677,7 +684,7 @@ public partial class MainWindow : Window
         catch (Exception ex)
         {
             DeletePlaybackCopy();
-            AppendStatus($"Couldn't prepare this RIFX file for playback: {ex.Message}");
+            AppendStatus($"Couldn't prepare this file for playback: {ex.Message}");
             return false;
         }
     }

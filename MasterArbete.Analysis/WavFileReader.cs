@@ -36,6 +36,12 @@ public class WavInfo
     public bool IsBigEndian { get; init; }
 
     /// <summary>
+    /// True for a native Soundswell file (file=samp): a text header and then
+    /// the samples, with no RIFF chunks. Such files are sometimes named .wav.
+    /// </summary>
+    public bool IsSoundswellFile { get; init; }
+
+    /// <summary>
     /// The raw sample value that counts as full scale (1.0 once converted to
     /// float): 32768 for 16-bit PCM, 1 for IEEE float.
     /// </summary>
@@ -228,10 +234,13 @@ public static class WavFileReader
 
         // RIFF header
         string riffId = ReadId(reader);      // "RIFF", or "RIFX" for a big-endian file
+        if (riffId != "RIFF" && riffId != "RIFX")
+            return ReadSoundswellHeader(stream);
+
         reader.ReadUInt32();                                   // overall file size (ignored)
         string waveId = ReadId(reader);      // "WAVE"
 
-        if ((riffId != "RIFF" && riffId != "RIFX") || waveId != "WAVE")
+        if (waveId != "WAVE")
             throw new InvalidDataException("Not a valid WAV file (missing RIFF/RIFX and WAVE header).");
 
         // BinaryReader always reads little-endian, so in a RIFX file every
@@ -326,6 +335,64 @@ public static class WavFileReader
                 3 => "IEEE Float",
                 _ => $"Format code {(ushort)audioFormat}"
             }) + (isExtensible ? " (extensible)" : "")
+        };
+    }
+
+    // Soundswell's own header size, unless the first line says head=<size>.
+    private const int SoundswellHeadSize = 1024;
+
+    /// <summary>
+    /// Reads a native Soundswell file (file=samp): a key=value text header,
+    /// normally 1024 bytes and zero-padded, followed directly by 16-bit
+    /// samples in the byte order "msb" gives, channels interleaved. The
+    /// header is reported as a "swel" chunk and the samples as a "data"
+    /// chunk, so the rest of the app reads it like a WAV file.
+    /// </summary>
+    private static WavInfo ReadSoundswellHeader(Stream stream)
+    {
+        const string notValid = "Not a valid WAV file (missing RIFF/RIFX and WAVE header) or Soundswell file (file=samp).";
+
+        stream.Position = 0;
+        var first = new byte[(int)Math.Min(SoundswellHeadSize, stream.Length)];
+        stream.ReadExactly(first);
+        var swel = SwelHeader.Parse(first);
+        if (!string.Equals(swel.FileType, "samp", StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException(notValid);
+
+        // A header of another size says so on its first line, in multiples of 1024.
+        int headSize = swel.HeadSize ?? SoundswellHeadSize;
+        if (headSize <= 0 || headSize % SoundswellHeadSize != 0 || headSize > stream.Length)
+            throw new InvalidDataException($"Soundswell header size head={headSize} doesn't fit this file.");
+        if (headSize > first.Length)
+        {
+            var whole = new byte[headSize];
+            stream.Position = 0;
+            stream.ReadExactly(whole);
+            swel = SwelHeader.Parse(whole);
+        }
+
+        if (swel.DataType is string type && !type.Equals("int16", StringComparison.OrdinalIgnoreCase))
+            throw new NotSupportedException($"Can't read Soundswell samples of type {type} yet, only int16.");
+
+        // sftot is the rate of all channels together.
+        int channels = swel.Channels ?? 1;
+        if (channels is <= 0 or > short.MaxValue || swel.TotalSampleRate is not int total
+            || total <= 0 || total % channels != 0)
+            throw new InvalidDataException("Soundswell header has no valid sftot and nchans.");
+
+        uint dataSize = (uint)Math.Min(stream.Length - headSize, uint.MaxValue);
+        return new WavInfo
+        {
+            AudioFormat = 1,
+            SampleRate = total / channels,
+            Channels = (short)channels,
+            BitsPerSample = 16,
+            DataSizeBytes = dataSize,
+            IsBigEndian = swel.IsBigEndian ?? false,
+            IsSoundswellFile = true,
+            Chunks = [new WavChunk("swel", 0, (uint)headSize), new WavChunk("data", headSize, dataSize)],
+            Swel = swel,
+            FormatName = "PCM (Soundswell SMP)"
         };
     }
 }
