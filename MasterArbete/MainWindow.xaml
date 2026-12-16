@@ -118,6 +118,9 @@
                     <TextBox x:Name="NoiseResultText" FontFamily="Consolas" IsReadOnly="True"
                              BorderThickness="0" Background="Transparent" TextWrapping="Wrap"
                              Margin="0,6,0,0"/>
+                    <Button x:Name="CopyNoiseButton" Content="Copy results" Width="110" Height="26" HorizontalAlignment="Left"
+                            Margin="0,8,0,0" Click="CopyNoiseButton_Click" IsEnabled="False" Focusable="False"
+                            ToolTip="Copy the levels as a table, to paste into Word or Excel"/>
                 </StackPanel>
             </TabItem>
 
@@ -127,12 +130,15 @@
                         <RowDefinition Height="Auto"/>
                         <RowDefinition Height="*"/>
                     </Grid.RowDefinitions>
+                    <!-- The table and the LOJ check side by side, so the table has the full height for all its bands;
+                         the decay plot gets what's left -->
                     <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="*" MinWidth="200"/>
+                        <ColumnDefinition Width="Auto"/>
                         <ColumnDefinition Width="Auto"/>
                     </Grid.ColumnDefinitions>
 
-                    <StackPanel Grid.ColumnSpan="2" Orientation="Horizontal" Margin="0,0,0,8">
+                    <StackPanel Grid.ColumnSpan="3" Orientation="Horizontal" Margin="0,0,0,8">
                         <TextBlock Text="From" VerticalAlignment="Center"/>
                         <TextBox x:Name="ReverbFromBox" Width="60" TextChanged="StretchBox_TextChanged" Margin="6,0,0,0" IsEnabled="False"/>
                         <TextBlock Text="to" VerticalAlignment="Center" Margin="6,0,0,0"/>
@@ -151,10 +157,31 @@
                         <local:DecayCurveView x:Name="DecayCurve"/>
                     </Border>
 
-                    <DockPanel Grid.Row="1" Grid.Column="1" Margin="12,0,0,0" Width="480">
-                        <TextBlock DockPanel.Dock="Top" Text="Click a row to see its decay." Margin="0,0,0,6"/>
-                        <!-- The LOJ check for the Kravnivå picked with the buttons (3 at first) -->
-                        <StackPanel DockPanel.Dock="Bottom" Margin="0,10,0,0">
+                    <DockPanel Grid.Row="1" Grid.Column="1" Margin="12,0,0,0">
+                        <DockPanel DockPanel.Dock="Top" Margin="0,0,0,6">
+                            <Button x:Name="CopyReverbButton" DockPanel.Dock="Right" Content="Copy table" Width="110" Height="26"
+                                    Margin="12,0,0,0" Click="CopyReverbButton_Click" IsEnabled="False" Focusable="False"
+                                    ToolTip="Copy T20 for every band as a table, to paste into Word or Excel"/>
+                            <TextBlock Text="Click a row to see its decay." VerticalAlignment="Center"/>
+                        </DockPanel>
+                        <DataGrid x:Name="ReverbTable" AutoGenerateColumns="False" IsReadOnly="True"
+                                  SelectionMode="Single" HeadersVisibility="Column" CanUserSortColumns="False"
+                                  CanUserReorderColumns="False" GridLinesVisibility="Horizontal"
+                                  SelectionChanged="ReverbTable_SelectionChanged">
+                            <DataGrid.Columns>
+                                <DataGridTextColumn Header="Band" Binding="{Binding Band}" Width="85"/>
+                                <DataGridTextColumn Header="T20 (s)" Binding="{Binding T20}" Width="70" FontWeight="Bold"/>
+                                <DataGridTextColumn Header="Range (dB)" Binding="{Binding DynamicRange}" Width="85"/>
+                                <DataGridTextColumn Header="C (%)" Binding="{Binding Curvature}" Width="60"/>
+                                <DataGridTextColumn Header="ξ (‰)" Binding="{Binding NonLinearity}" Width="60"/>
+                            </DataGrid.Columns>
+                        </DataGrid>
+                    </DockPanel>
+
+                    <!-- The LOJ check for the Kravnivå picked with the buttons (3 at first) -->
+                    <ScrollViewer Grid.Row="1" Grid.Column="2" Margin="16,0,0,0" Width="420"
+                                  VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                        <StackPanel>
                             <StackPanel Orientation="Horizontal">
                                 <TextBlock Text="LOJ" FontWeight="Bold" VerticalAlignment="Center" Margin="0,0,10,0"/>
                                 <!-- Radio buttons drawn as toggle buttons: exactly one level is picked at a time -->
@@ -176,19 +203,7 @@
                                      BorderThickness="0" Background="Transparent" TextWrapping="Wrap"
                                      Margin="0,6,0,0"/>
                         </StackPanel>
-                        <DataGrid x:Name="ReverbTable" AutoGenerateColumns="False" IsReadOnly="True"
-                                  SelectionMode="Single" HeadersVisibility="Column" CanUserSortColumns="False"
-                                  CanUserReorderColumns="False" GridLinesVisibility="Horizontal"
-                                  SelectionChanged="ReverbTable_SelectionChanged">
-                            <DataGrid.Columns>
-                                <DataGridTextColumn Header="Band" Binding="{Binding Band}" Width="80"/>
-                                <DataGridTextColumn Header="T20 (s)" Binding="{Binding T20}" Width="*" FontWeight="Bold"/>
-                                <DataGridTextColumn Header="Range (dB)" Binding="{Binding DynamicRange}" Width="1.3*"/>
-                                <DataGridTextColumn Header="C (%)" Binding="{Binding Curvature}" Width="*"/>
-                                <DataGridTextColumn Header="ξ (‰)" Binding="{Binding NonLinearity}" Width="*"/>
-                            </DataGrid.Columns>
-                        </DataGrid>
-                    </DockPanel>
+                    </ScrollViewer>
                 </Grid>
             </TabItem>
         </TabControl>

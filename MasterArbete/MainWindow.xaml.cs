@@ -400,11 +400,12 @@ public partial class MainWindow : Window
     // A coloured verdict for the picked level, and below it the levels with their limits.
     private void ShowNoiseResult()
     {
-        if (NoiseVerdictText == null || NoiseResultText == null) return;   // during InitializeComponent
+        if (NoiseVerdictText == null || NoiseResultText == null || CopyNoiseButton == null) return;   // during InitializeComponent
         var culture = CultureInfo.CurrentCulture;
         var limit = BackgroundNoise.LojLimits.Single(l => l.Level == _lojLevel);
         string limitsText = string.Format(culture, "Kravnivå {0}: below {1} dB(A) and below {2} dB(C).",
             limit.Level, limit.MaxDbA, limit.MaxDbC);
+        CopyNoiseButton.IsEnabled = _noiseMeasurement != null;
 
         if (_noiseMeasurement is not { } measurement)
         {
@@ -548,9 +549,10 @@ public partial class MainWindow : Window
     // A coloured verdict for the picked level, and below it every band with its T20 and limit.
     private void ShowLojResult()
     {
-        if (LojVerdictText == null || LojReverbText == null) return;   // during InitializeComponent
+        if (LojVerdictText == null || LojReverbText == null || CopyReverbButton == null) return;   // during InitializeComponent
         var culture = CultureInfo.CurrentCulture;
         var limit = SelectedLojLimit();
+        CopyReverbButton.IsEnabled = _reverbResult != null;
 
         if (_reverbResult is not { } result)
         {
@@ -582,17 +584,102 @@ public partial class MainWindow : Window
             string t20 = band.T20Seconds is not double t ? "–"
                 : band.IsReliable ? t.ToString("0.00", culture)
                 : "(" + t.ToString("0.00", culture) + ")";
-            string verdict = band.Verdict switch
-            {
-                LojVerdict.Meets => "meets",
-                LojVerdict.Fails => "fails",
-                _ => band.T20Seconds == null ? "can't tell: no decay" : "can't tell: under 35 dB",
-            };
-            lines.Add(string.Format(culture, "{0,-10} {1,-9} < {2,-9:0.00} {3}", band.Band.Name, t20, band.LimitSeconds, verdict));
+            lines.Add(string.Format(culture, "{0,-10} {1,-9} < {2,-9:0.00} {3}", band.Band.Name, t20, band.LimitSeconds, BandVerdictText(band)));
         }
         lines.Add("");
         lines.Add("Every band from 250 Hz up must be below its limit. A T20 in parentheses has under 35 dB of dynamic range and isn't trusted.");
         LojReverbText.Text = string.Join("\n", lines);
+    }
+
+    private static string BandVerdictText(LojBandCheck band) => band.Verdict switch
+    {
+        LojVerdict.Meets => "meets",
+        LojVerdict.Fails => "fails",
+        _ => band.T20Seconds == null ? "can't tell: no decay" : "can't tell: under 35 dB",
+    };
+
+    // ---- Copy: the results as a table, to paste into Word or Excel ----
+
+    private void CopyReverbButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_reverbResult is not { } result || _analysedReverbStretch is not { } stretch
+            || ReverbTable.ItemsSource is not IEnumerable<ReverbRow> rows) return;
+        var culture = CultureInfo.CurrentCulture;
+        var check = SelectedLojLimit().Check(result);
+
+        var lines = new List<string>
+        {
+            $"File: {Path.GetFileName(_currentFilePath)}",
+            _reverbAnalysedText,
+            $"LOJ: {LojVerdictText.Text}",
+        };
+        var table = new List<IReadOnlyList<string>>
+        {
+            new[] { "Band", "T20 (s)", "Reliable (≥ 35 dB)", "Range (dB)", "C (%)", "ξ (‰)", "LOJ limit (s)", "LOJ result" },
+        };
+        foreach (var row in rows)
+        {
+            // The number alone, without the table's parentheses, which Excel would read as a negative number.
+            var decay = row.Decay;
+            var band = check.Bands.FirstOrDefault(b => b.Band.Name == row.Band);
+            table.Add(new[]
+            {
+                row.Band,
+                decay.T20?.ReverberationTime.ToString("0.00", culture) ?? "",
+                decay.T20 == null ? "" : decay.T20IsReliable ? "yes" : "no",
+                row.DynamicRange == "–" ? "" : row.DynamicRange,
+                row.Curvature == "–" ? "" : row.Curvature,
+                row.NonLinearity == "–" ? "" : row.NonLinearity,
+                band?.LimitSeconds.ToString("0.00", culture) ?? "",
+                band == null ? "" : BandVerdictText(band),
+            });
+        }
+        CopyAndConfirm(CopyReverbButton, lines, table);
+    }
+
+    private void CopyNoiseButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_noiseMeasurement is not { } measurement) return;
+        var culture = CultureInfo.CurrentCulture;
+        var levels = measurement.Levels;
+        var limit = BackgroundNoise.LojLimits.Single(l => l.Level == _lojLevel);
+
+        var lines = new List<string>
+        {
+            $"File: {Path.GetFileName(_currentFilePath)}",
+            string.Format(culture, "Measured over {0:0.000}–{1:0.000} s ({2:0.00} s).", measurement.From, measurement.To, levels.DurationSeconds),
+            $"LOJ: {NoiseVerdictText.Text}",
+        };
+        var table = new List<IReadOnlyList<string>>
+        {
+            new[] { "Level", "Measured (dB)", "LOJ limit (dB)", "LOJ result" },
+            new[] { "LAeq (A-weighted)", levels.LAeq.ToString("0.0", culture), "< " + limit.MaxDbA.ToString(culture), levels.LAeq < limit.MaxDbA ? "meets" : "fails" },
+            new[] { "LCeq (C-weighted)", levels.LCeq.ToString("0.0", culture), "< " + limit.MaxDbC.ToString(culture), levels.LCeq < limit.MaxDbC ? "meets" : "fails" },
+            new[] { "LZeq (unweighted)", levels.LZeq.ToString("0.0", culture), "", "" },
+        };
+        CopyAndConfirm(CopyNoiseButton, lines, table);
+    }
+
+    // Copies, and shows on the button for a moment that it worked.
+    private void CopyAndConfirm(Button button, IReadOnlyList<string> lines, IReadOnlyList<IReadOnlyList<string>> table)
+    {
+        if (!ResultClipboard.Copy(lines, table))
+        {
+            MessageBox.Show(this, "Another program is using the clipboard. Try again.", "Couldn't copy",
+                MessageBoxButton.OK, MessageBoxImage.Warning);
+            return;
+        }
+
+        button.Tag ??= button.Content;   // the label, kept so a second click while it says "Copied" doesn't lose it
+        object original = button.Tag;
+        button.Content = "Copied ✓";
+        var timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1.5) };
+        timer.Tick += (_, _) =>
+        {
+            timer.Stop();
+            button.Content = original;
+        };
+        timer.Start();
     }
 
     private void SetLojVerdict(string text, (Color Background, Color Text) colors) =>
