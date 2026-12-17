@@ -47,18 +47,27 @@ public record LojNoiseLimit(int Level, double MaxDbA, double MaxDbC)
 /// The frequency weighting is applied in the frequency domain: the stretch is
 /// split into overlapping windows (Welch's method), each window's power
 /// spectrum is weighted with the exact A and C curves, and the results are
-/// averaged. This gives the equivalent level (Leq) over the stretch without
-/// the errors a digital weighting filter has near half the sample rate, which
-/// matters at the 16 kHz Soundswell uses.
+/// averaged. This gives the equivalent level (Leq) over the stretch with the
+/// exact curves at every frequency, without the errors a digital weighting
+/// filter has near half the sample rate. Those matter most at 16 kHz, which
+/// Calibrate uses; Soundswell usually records at 48 kHz.
 /// </summary>
 public static class BackgroundNoise
 {
     /// <summary>Shortest stretch that can be measured, in samples.</summary>
     public const int MinSamples = 1024;
 
-    // Window length: 4096 samples is 0.256 s and 3.9 Hz between frequency bins
-    // at 16 kHz, fine enough for the steep low end of the A curve.
-    private const int MaxWindowLength = 4096;
+    // The window is long enough for the frequency bins to be at most 1 Hz apart
+    // at any sample rate: 16384 samples at 16 kHz, 65536 (1.4 s) at 48 kHz.
+    // Coarser bins spread a low tone over frequencies where the steep low ends
+    // of the A and C curves differ, and push some of it into bin 0, which is
+    // left out: with 11.7 Hz bins a 16 Hz tone lost 0.2 dB and got 4 dB too
+    // much A-weighting.
+    private const double MaxBinSpacingHz = 1;
+
+    // A short stretch gets a shorter window, so that it holds at least about
+    // eight of them and the extra window at its end counts little.
+    private const int MinWindowsPerStretch = 8;
 
     private const double ReferencePressure = 20e-6;   // Pa, 0 dB SPL
 
@@ -86,7 +95,8 @@ public static class BackgroundNoise
         for (int i = start; i < start + count; i++) mean += pascal[i];
         mean /= count;
 
-        int n = Math.Min(MaxWindowLength, LargestPowerOfTwo(count));
+        int n = Math.Min(WindowLength(sampleRate),
+            LargestPowerOfTwo(Math.Max(count / MinWindowsPerStretch, MinSamples)));
 
         // Hann window. With 50% overlap, overlapping Hann windows add up to a
         // constant, so every part of the stretch counts about equally.
@@ -146,6 +156,14 @@ public static class BackgroundNoise
     // Mean square pressure (Pa²) to dB SPL.
     private static double ToDb(double meanSquare) =>
         10 * Math.Log10(Math.Max(meanSquare, 1e-30) / (ReferencePressure * ReferencePressure));
+
+    // The shortest power of two whose bins are at most MaxBinSpacingHz apart.
+    private static int WindowLength(int sampleRate)
+    {
+        int n = 1;
+        while (sampleRate / (double)n > MaxBinSpacingHz) n *= 2;
+        return n;
+    }
 
     private static int LargestPowerOfTwo(int value)
     {

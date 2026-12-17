@@ -144,6 +144,56 @@ public class BackgroundNoiseTests
         Assert.Equal(levels.LZeq + 10 * Math.Log10(meanC), levels.LCeq, 0.1);
     }
 
+    // IEC 61672-1 Table 3 below 63 Hz, at the exact frequencies 1000·10^(0.1·k) (15.85 … 63.10 Hz).
+    // Swell records at 48 kHz, where these tones fall in the first few frequency bins.
+    [Theory]
+    [InlineData(-18, -56.7, -8.5, 48000)]   // 16 Hz
+    [InlineData(-17, -50.5, -6.2, 48000)]   // 20 Hz
+    [InlineData(-16, -44.7, -4.4, 48000)]   // 25 Hz
+    [InlineData(-15, -39.4, -3.0, 48000)]   // 31.5 Hz
+    [InlineData(-12, -26.2, -0.8, 48000)]   // 63 Hz
+    [InlineData(-18, -56.7, -8.5, 16000)]
+    [InlineData(-15, -39.4, -3.0, 16000)]
+    public void Low_frequency_tones_keep_their_level_and_get_the_IEC_weighting(int third, double expectedA, double expectedC, int sampleRate)
+    {
+        double f = 1000 * Math.Pow(10, 0.1 * third);
+        // 20 s, like a real background-noise stretch, so the window gets its full length.
+        var levels = MeasureAll(Sine(f, 1, seconds: 20, sampleRate: sampleRate), sampleRate);
+        Assert.Equal(OnePascalDb, levels.LZeq, 0.1);   // no energy lost below the first bin
+        Assert.Equal(OnePascalDb + expectedC, levels.LCeq, 0.15);
+        Assert.Equal(OnePascalDb + expectedA, levels.LAeq, 0.15);
+    }
+
+    [Fact]
+    public void Pink_noise_like_tones_get_the_C_and_A_levels_worked_out_in_advance()
+    {
+        // Equal power in every third octave from 12.5 Hz to 20 kHz, as in pink noise:
+        // one tone of 0.01 Pa RMS per third octave, at 48 kHz. The tones are far
+        // enough apart to add as energy, so the weighted levels follow from the curves.
+        const int sampleRate = 48000;
+        var tones = Enumerable.Range(-19, 33).Select(k => 1000 * Math.Pow(10, 0.1 * k)).ToArray();   // 12.6 Hz … 20 kHz
+        var random = new Random(1);
+        var phases = tones.Select(_ => 2 * Math.PI * random.NextDouble()).ToArray();
+        var signal = new float[10 * sampleRate];
+        double amplitude = 0.01 * Math.Sqrt(2);
+        for (int i = 0; i < signal.Length; i++)
+        {
+            double sum = 0;
+            for (int t = 0; t < tones.Length; t++)
+                sum += amplitude * Math.Sin(2 * Math.PI * tones[t] * i / sampleRate + phases[t]);
+            signal[i] = (float)sum;
+        }
+
+        double toneDb = 20 * Math.Log10(0.01 / 20e-6);
+        double Expected(Func<double, double> weighting) =>
+            toneDb + 10 * Math.Log10(tones.Sum(f => Math.Pow(10, weighting(f) / 10)));
+
+        var levels = MeasureAll(signal, sampleRate);
+        Assert.Equal(Expected(_ => 0), levels.LZeq, 0.1);
+        Assert.Equal(Expected(FrequencyWeighting.C), levels.LCeq, 0.1);
+        Assert.Equal(Expected(FrequencyWeighting.A), levels.LAeq, 0.1);
+    }
+
     [Fact]
     public void Low_frequency_noise_counts_much_more_in_C_than_in_A()
     {
